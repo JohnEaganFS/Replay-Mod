@@ -161,6 +161,15 @@ namespace PuckReplayMod
         public bool IsExtendedLeft;
         public bool IsExtendedRight;
         public bool HasFallen;
+        public bool HasLegPads;
+        public byte LeftPadState;
+        public byte RightPadState;
+        public Vector3Dto LeftPadLocalPosition;
+        public QuaternionDto LeftPadLocalRotation;
+        public Vector3Dto RightPadLocalPosition;
+        public QuaternionDto RightPadLocalRotation;
+        public bool IsHybridLeft;
+        public bool IsHybridRight;
     }
 
     [Serializable]
@@ -191,6 +200,26 @@ namespace PuckReplayMod
         public sbyte BladeAngleInput;
         public bool TrackInput;
         public bool LookInput;
+        public Vector2Dto MoveInput;
+    }
+
+    [Serializable]
+    public class PuckContactPayload
+    {
+        public ulong PuckNetworkObjectId;
+        public ulong OwnerClientId;
+        public bool IsStick;
+        public bool IsEnter;
+        public Vector3Dto ContactPoint;
+        public Vector3Dto Impulse;
+        public Vector3Dto RelativeVelocity;
+    }
+
+    [Serializable]
+    public class PuckCarrierPayload
+    {
+        public ulong PuckNetworkObjectId;
+        public ulong OwnerClientId;
     }
 
     [Serializable]

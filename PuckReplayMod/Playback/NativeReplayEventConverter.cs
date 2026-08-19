@@ -188,7 +188,7 @@ namespace PuckReplayMod
                 Quaternion rotation = ToQuaternion(body.Rotation);
                 this.EnsurePlayerSpawned(eventMap, tick, this.GetOrCreatePlayer(body.OwnerClientId));
                 this.EnsureBodySpawned(eventMap, tick, body.OwnerClientId, position, rotation);
-                this.Add(eventMap, tick, "PlayerBodyMove", new ReplayBodyPoseFrame
+                ReplayBodyPoseFrame pose = new ReplayBodyPoseFrame
                 {
                     OwnerClientId = body.OwnerClientId,
                     Position = position,
@@ -203,7 +203,9 @@ namespace PuckReplayMod
                     IsExtendedLeft = body.IsExtendedLeft,
                     IsExtendedRight = body.IsExtendedRight,
                     HasFallen = body.HasFallen
-                });
+                };
+                ReplayGoaliePadCapture.CopyToPose(body, pose);
+                this.Add(eventMap, tick, "PlayerBodyMove", pose);
                 this.playerMoveEvents++;
             }
 
@@ -521,7 +523,8 @@ namespace PuckReplayMod
                 LookAngleInput = ToVector2(input.LookAngleInput),
                 BladeAngleInput = input.BladeAngleInput,
                 TrackInput = input.TrackInput,
-                LookInput = input.LookInput
+                LookInput = input.LookInput,
+                MoveInput = ToVector2(input.MoveInput)
             });
         }
 

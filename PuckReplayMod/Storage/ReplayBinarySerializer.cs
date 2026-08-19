@@ -25,6 +25,8 @@ namespace PuckReplayMod
         private const byte EventStickSpawned = 14;
         private const byte EventStickDespawned = 15;
         private const byte EventGoalScored = 16;
+        private const byte EventStickPuckContact = 17;
+        private const byte EventPuckCarrier = 18;
         internal const string ChunkMagic = "RCH1";
         internal const string KeyframeMagic = "RKF1";
         internal const string IndexMagic = "RIDX";
@@ -52,6 +54,15 @@ namespace PuckReplayMod
         private const ushort BodyDeltaHasFallen = 1 << 11;
         private const ushort BodyDeltaFullMaskV6 = BodyDeltaPosition | BodyDeltaRotation | BodyDeltaStamina | BodyDeltaSpeed | BodyDeltaIsSprinting | BodyDeltaIsSliding | BodyDeltaIsStopping | BodyDeltaIsExtendedLeft | BodyDeltaIsExtendedRight;
         private const ushort BodyDeltaFullMask = BodyDeltaFullMaskV6 | BodyDeltaLinearVelocity | BodyDeltaAngularVelocity | BodyDeltaHasFallen;
+        private const byte PadDeltaLeftState = 1 << 0;
+        private const byte PadDeltaRightState = 1 << 1;
+        private const byte PadDeltaLeftPosition = 1 << 2;
+        private const byte PadDeltaLeftRotation = 1 << 3;
+        private const byte PadDeltaRightPosition = 1 << 4;
+        private const byte PadDeltaRightRotation = 1 << 5;
+        private const byte PadDeltaHybridLeft = 1 << 6;
+        private const byte PadDeltaHybridRight = 1 << 7;
+        private const byte PadDeltaFullMask = PadDeltaLeftState | PadDeltaRightState | PadDeltaLeftPosition | PadDeltaLeftRotation | PadDeltaRightPosition | PadDeltaRightRotation | PadDeltaHybridLeft | PadDeltaHybridRight;
         private const byte SimpleTransformDeltaPosition = 1 << 0;
         private const byte SimpleTransformDeltaRotation = 1 << 1;
         private const byte SimpleTransformDeltaLinearVelocity = 1 << 2;
@@ -62,7 +73,9 @@ namespace PuckReplayMod
         private const byte InputDeltaBladeAngle = 1 << 1;
         private const byte InputDeltaTrackInput = 1 << 2;
         private const byte InputDeltaLookInput = 1 << 3;
-        private const byte InputDeltaFullMask = InputDeltaLookAngle | InputDeltaBladeAngle | InputDeltaTrackInput | InputDeltaLookInput;
+        private const byte InputDeltaMoveInput = 1 << 4;
+        private const byte InputDeltaFullMaskV7 = InputDeltaLookAngle | InputDeltaBladeAngle | InputDeltaTrackInput | InputDeltaLookInput;
+        private const byte InputDeltaFullMask = InputDeltaFullMaskV7 | InputDeltaMoveInput;
         private static readonly uint[] Crc32Table = CreateCrc32Table();
 
         public static bool IsBinaryReplay(string filePath)
@@ -566,6 +579,12 @@ namespace PuckReplayMod
                 case EventGoalScored:
                     WriteGoalScored(writer, replayEvent.Payload as GoalScoredPayload);
                     return;
+                case EventStickPuckContact:
+                    WritePuckContact(writer, replayEvent.Payload as PuckContactPayload);
+                    return;
+                case EventPuckCarrier:
+                    WritePuckCarrier(writer, replayEvent.Payload as PuckCarrierPayload);
+                    return;
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -1051,7 +1070,7 @@ namespace PuckReplayMod
                 PlayerBodies = ReadDeltaPlayerBodyTransforms(reader, state, containerVersion),
                 Sticks = ReadDeltaStickTransforms(reader, state, containerVersion),
                 Pucks = ReadDeltaPuckTransforms(reader, state, containerVersion),
-                PlayerInputs = ReadDeltaPlayerInputs(reader, state)
+                PlayerInputs = ReadDeltaPlayerInputs(reader, state, containerVersion)
             };
         }
 
@@ -1131,6 +1150,7 @@ namespace PuckReplayMod
                     writer.Write(current.HasFallen);
                 }
 
+                WriteDeltaBodyPads(writer, previous, current);
                 state.PlayerBodies[current.OwnerClientId] = current;
             }
         }
@@ -1207,6 +1227,11 @@ namespace PuckReplayMod
                 if (containerVersion >= 7 && (mask & BodyDeltaHasFallen) != 0)
                 {
                     current.HasFallen = reader.ReadBoolean();
+                }
+
+                if (containerVersion >= 8)
+                {
+                    ReadDeltaBodyPads(reader, previous, current);
                 }
 
                 state.PlayerBodies[ownerClientId] = CloneBodyTransform(current);
@@ -1414,21 +1439,27 @@ namespace PuckReplayMod
                     writer.Write(current.LookInput);
                 }
 
+                if ((mask & InputDeltaMoveInput) != 0)
+                {
+                    WriteVector2(writer, current.MoveInput);
+                }
+
                 state.PlayerInputs[current.OwnerClientId] = current;
             }
         }
 
-        private static List<PlayerInputPayload> ReadDeltaPlayerInputs(BinaryReader reader, DeltaTransformChunkState state)
+        private static List<PlayerInputPayload> ReadDeltaPlayerInputs(BinaryReader reader, DeltaTransformChunkState state, int containerVersion)
         {
             int count = ReadCount(reader);
             List<PlayerInputPayload> items = new List<PlayerInputPayload>(count);
+            byte fullMask = containerVersion >= 8 ? InputDeltaFullMask : InputDeltaFullMaskV7;
             for (int i = 0; i < count; i++)
             {
                 ulong ownerClientId = reader.ReadUInt64();
                 byte mask = reader.ReadByte();
                 PlayerInputPayload previous;
                 state.PlayerInputs.TryGetValue(ownerClientId, out previous);
-                ValidateDeltaBaseline(previous, mask, InputDeltaFullMask, "player input");
+                ValidateDeltaBaseline(previous, mask, fullMask, "player input");
                 PlayerInputPayload current = previous != null ? ClonePlayerInput(previous) : new PlayerInputPayload();
                 current.OwnerClientId = ownerClientId;
                 if ((mask & InputDeltaLookAngle) != 0)
@@ -1449,6 +1480,11 @@ namespace PuckReplayMod
                 if ((mask & InputDeltaLookInput) != 0)
                 {
                     current.LookInput = reader.ReadBoolean();
+                }
+
+                if (containerVersion >= 8 && (mask & InputDeltaMoveInput) != 0)
+                {
+                    current.MoveInput = ReadVector2(reader);
                 }
 
                 state.PlayerInputs[ownerClientId] = ClonePlayerInput(current);
@@ -1524,6 +1560,205 @@ namespace PuckReplayMod
             if (previous.HasFallen != current.HasFallen)
             {
                 mask |= BodyDeltaHasFallen;
+            }
+
+            return mask;
+        }
+
+        private static void WriteBodyPads(BinaryWriter writer, PlayerBodyTransformPayload payload)
+        {
+            payload = payload ?? new PlayerBodyTransformPayload();
+            writer.Write(payload.HasLegPads);
+            if (!payload.HasLegPads)
+            {
+                return;
+            }
+
+            writer.Write(payload.LeftPadState);
+            writer.Write(payload.RightPadState);
+            WriteVector3(writer, payload.LeftPadLocalPosition);
+            WriteQuaternion(writer, payload.LeftPadLocalRotation);
+            WriteVector3(writer, payload.RightPadLocalPosition);
+            WriteQuaternion(writer, payload.RightPadLocalRotation);
+            writer.Write(payload.IsHybridLeft);
+            writer.Write(payload.IsHybridRight);
+        }
+
+        private static void ReadBodyPads(BinaryReader reader, PlayerBodyTransformPayload payload)
+        {
+            payload.HasLegPads = reader.ReadBoolean();
+            if (!payload.HasLegPads)
+            {
+                return;
+            }
+
+            payload.LeftPadState = reader.ReadByte();
+            payload.RightPadState = reader.ReadByte();
+            payload.LeftPadLocalPosition = ReadVector3(reader);
+            payload.LeftPadLocalRotation = ReadQuaternion(reader);
+            payload.RightPadLocalPosition = ReadVector3(reader);
+            payload.RightPadLocalRotation = ReadQuaternion(reader);
+            payload.IsHybridLeft = reader.ReadBoolean();
+            payload.IsHybridRight = reader.ReadBoolean();
+        }
+
+        private static void WriteDeltaBodyPads(BinaryWriter writer, PlayerBodyTransformPayload previous, PlayerBodyTransformPayload current)
+        {
+            current = current ?? new PlayerBodyTransformPayload();
+            writer.Write(current.HasLegPads);
+            if (!current.HasLegPads)
+            {
+                return;
+            }
+
+            byte mask = GetPadDeltaMask(previous, current);
+            writer.Write(mask);
+            if ((mask & PadDeltaLeftState) != 0)
+            {
+                writer.Write(current.LeftPadState);
+            }
+
+            if ((mask & PadDeltaRightState) != 0)
+            {
+                writer.Write(current.RightPadState);
+            }
+
+            if ((mask & PadDeltaLeftPosition) != 0)
+            {
+                WriteVector3(writer, current.LeftPadLocalPosition);
+            }
+
+            if ((mask & PadDeltaLeftRotation) != 0)
+            {
+                WriteQuaternion(writer, current.LeftPadLocalRotation);
+            }
+
+            if ((mask & PadDeltaRightPosition) != 0)
+            {
+                WriteVector3(writer, current.RightPadLocalPosition);
+            }
+
+            if ((mask & PadDeltaRightRotation) != 0)
+            {
+                WriteQuaternion(writer, current.RightPadLocalRotation);
+            }
+
+            if ((mask & PadDeltaHybridLeft) != 0)
+            {
+                writer.Write(current.IsHybridLeft);
+            }
+
+            if ((mask & PadDeltaHybridRight) != 0)
+            {
+                writer.Write(current.IsHybridRight);
+            }
+        }
+
+        private static void ReadDeltaBodyPads(BinaryReader reader, PlayerBodyTransformPayload previous, PlayerBodyTransformPayload current)
+        {
+            current.HasLegPads = reader.ReadBoolean();
+            if (!current.HasLegPads)
+            {
+                current.LeftPadState = 0;
+                current.RightPadState = 0;
+                current.IsHybridLeft = false;
+                current.IsHybridRight = false;
+                return;
+            }
+
+            byte mask = reader.ReadByte();
+            if ((previous == null || !previous.HasLegPads) && (mask & PadDeltaFullMask) != PadDeltaFullMask)
+            {
+                throw new InvalidDataException("Replay delta chunk is missing a goalie pad baseline.");
+            }
+
+            if ((mask & PadDeltaLeftState) != 0)
+            {
+                current.LeftPadState = reader.ReadByte();
+            }
+
+            if ((mask & PadDeltaRightState) != 0)
+            {
+                current.RightPadState = reader.ReadByte();
+            }
+
+            if ((mask & PadDeltaLeftPosition) != 0)
+            {
+                current.LeftPadLocalPosition = ReadVector3(reader);
+            }
+
+            if ((mask & PadDeltaLeftRotation) != 0)
+            {
+                current.LeftPadLocalRotation = ReadQuaternion(reader);
+            }
+
+            if ((mask & PadDeltaRightPosition) != 0)
+            {
+                current.RightPadLocalPosition = ReadVector3(reader);
+            }
+
+            if ((mask & PadDeltaRightRotation) != 0)
+            {
+                current.RightPadLocalRotation = ReadQuaternion(reader);
+            }
+
+            if ((mask & PadDeltaHybridLeft) != 0)
+            {
+                current.IsHybridLeft = reader.ReadBoolean();
+            }
+
+            if ((mask & PadDeltaHybridRight) != 0)
+            {
+                current.IsHybridRight = reader.ReadBoolean();
+            }
+        }
+
+        private static byte GetPadDeltaMask(PlayerBodyTransformPayload previous, PlayerBodyTransformPayload current)
+        {
+            if (previous == null || !previous.HasLegPads)
+            {
+                return PadDeltaFullMask;
+            }
+
+            byte mask = 0;
+            if (previous.LeftPadState != current.LeftPadState)
+            {
+                mask |= PadDeltaLeftState;
+            }
+
+            if (previous.RightPadState != current.RightPadState)
+            {
+                mask |= PadDeltaRightState;
+            }
+
+            if (!Vector3Equals(previous.LeftPadLocalPosition, current.LeftPadLocalPosition))
+            {
+                mask |= PadDeltaLeftPosition;
+            }
+
+            if (!QuaternionEquals(previous.LeftPadLocalRotation, current.LeftPadLocalRotation))
+            {
+                mask |= PadDeltaLeftRotation;
+            }
+
+            if (!Vector3Equals(previous.RightPadLocalPosition, current.RightPadLocalPosition))
+            {
+                mask |= PadDeltaRightPosition;
+            }
+
+            if (!QuaternionEquals(previous.RightPadLocalRotation, current.RightPadLocalRotation))
+            {
+                mask |= PadDeltaRightRotation;
+            }
+
+            if (previous.IsHybridLeft != current.IsHybridLeft)
+            {
+                mask |= PadDeltaHybridLeft;
+            }
+
+            if (previous.IsHybridRight != current.IsHybridRight)
+            {
+                mask |= PadDeltaHybridRight;
             }
 
             return mask;
@@ -1617,6 +1852,11 @@ namespace PuckReplayMod
             if (previous.LookInput != current.LookInput)
             {
                 mask |= InputDeltaLookInput;
+            }
+
+            if (!Vector2Equals(previous.MoveInput, current.MoveInput))
+            {
+                mask |= InputDeltaMoveInput;
             }
 
             return mask;
@@ -1715,7 +1955,16 @@ namespace PuckReplayMod
                 IsStopping = payload.IsStopping,
                 IsExtendedLeft = payload.IsExtendedLeft,
                 IsExtendedRight = payload.IsExtendedRight,
-                HasFallen = payload.HasFallen
+                HasFallen = payload.HasFallen,
+                HasLegPads = payload.HasLegPads,
+                LeftPadState = payload.LeftPadState,
+                RightPadState = payload.RightPadState,
+                LeftPadLocalPosition = CloneVector3(payload.LeftPadLocalPosition),
+                LeftPadLocalRotation = CloneQuaternion(payload.LeftPadLocalRotation),
+                RightPadLocalPosition = CloneVector3(payload.RightPadLocalPosition),
+                RightPadLocalRotation = CloneQuaternion(payload.RightPadLocalRotation),
+                IsHybridLeft = payload.IsHybridLeft,
+                IsHybridRight = payload.IsHybridRight
             };
         }
 
@@ -1754,7 +2003,8 @@ namespace PuckReplayMod
                 LookAngleInput = CloneVector2(payload.LookAngleInput),
                 BladeAngleInput = payload.BladeAngleInput,
                 TrackInput = payload.TrackInput,
-                LookInput = payload.LookInput
+                LookInput = payload.LookInput,
+                MoveInput = CloneVector2(payload.MoveInput)
             };
         }
 
@@ -2022,6 +2272,10 @@ namespace PuckReplayMod
                     return ReadMarker(reader);
                 case EventGoalScored:
                     return ReadGoalScored(reader);
+                case EventStickPuckContact:
+                    return ReadPuckContact(reader);
+                case EventPuckCarrier:
+                    return ReadPuckCarrier(reader);
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -2063,6 +2317,10 @@ namespace PuckReplayMod
                     return EventMarker;
                 case "GoalScored":
                     return EventGoalScored;
+                case "StickPuckContact":
+                    return EventStickPuckContact;
+                case "PuckCarrier":
+                    return EventPuckCarrier;
                 default:
                     throw new InvalidDataException("Replay event type is not supported by the binary format: " + (type ?? "<null>") + ".");
             }
@@ -2104,6 +2362,10 @@ namespace PuckReplayMod
                     return "Marker";
                 case EventGoalScored:
                     return "GoalScored";
+                case EventStickPuckContact:
+                    return "StickPuckContact";
+                case EventPuckCarrier:
+                    return "PuckCarrier";
                 default:
                     throw new InvalidDataException("Unknown binary event kind: " + eventKind + ".");
             }
@@ -2142,7 +2404,7 @@ namespace PuckReplayMod
             payload.PlayerBodies = ReadBodyLifecycleList(reader, containerVersion);
             payload.Pucks = ReadPuckSnapshotList(reader, containerVersion);
             payload.Sticks = ReadStickSnapshotList(reader, containerVersion);
-            payload.PlayerInputs = containerVersion >= 2 ? ReadPlayerInputList(reader) : new List<PlayerInputPayload>();
+            payload.PlayerInputs = containerVersion >= 2 ? ReadPlayerInputList(reader, containerVersion) : new List<PlayerInputPayload>();
             return payload;
         }
 
@@ -2162,7 +2424,7 @@ namespace PuckReplayMod
                 PlayerBodies = ReadPlayerBodyTransformList(reader, containerVersion),
                 Sticks = ReadStickTransformList(reader, containerVersion),
                 Pucks = ReadPuckTransformList(reader, containerVersion),
-                PlayerInputs = containerVersion >= 2 ? ReadPlayerInputList(reader) : new List<PlayerInputPayload>()
+                PlayerInputs = containerVersion >= 2 ? ReadPlayerInputList(reader, containerVersion) : new List<PlayerInputPayload>()
             };
         }
 
@@ -2468,6 +2730,48 @@ namespace PuckReplayMod
             };
         }
 
+        private static void WritePuckContact(BinaryWriter writer, PuckContactPayload payload)
+        {
+            payload = payload ?? new PuckContactPayload();
+            writer.Write(payload.PuckNetworkObjectId);
+            writer.Write(payload.OwnerClientId);
+            writer.Write(payload.IsStick);
+            writer.Write(payload.IsEnter);
+            WriteVector3(writer, payload.ContactPoint);
+            WriteVector3(writer, payload.Impulse);
+            WriteVector3(writer, payload.RelativeVelocity);
+        }
+
+        private static PuckContactPayload ReadPuckContact(BinaryReader reader)
+        {
+            return new PuckContactPayload
+            {
+                PuckNetworkObjectId = reader.ReadUInt64(),
+                OwnerClientId = reader.ReadUInt64(),
+                IsStick = reader.ReadBoolean(),
+                IsEnter = reader.ReadBoolean(),
+                ContactPoint = ReadVector3(reader),
+                Impulse = ReadVector3(reader),
+                RelativeVelocity = ReadVector3(reader)
+            };
+        }
+
+        private static void WritePuckCarrier(BinaryWriter writer, PuckCarrierPayload payload)
+        {
+            payload = payload ?? new PuckCarrierPayload();
+            writer.Write(payload.PuckNetworkObjectId);
+            writer.Write(payload.OwnerClientId);
+        }
+
+        private static PuckCarrierPayload ReadPuckCarrier(BinaryReader reader)
+        {
+            return new PuckCarrierPayload
+            {
+                PuckNetworkObjectId = reader.ReadUInt64(),
+                OwnerClientId = reader.ReadUInt64()
+            };
+        }
+
         private static void WriteNullablePlayerSnapshot(BinaryWriter writer, PlayerSnapshotPayload payload)
         {
             writer.Write(payload != null);
@@ -2506,6 +2810,7 @@ namespace PuckReplayMod
                 writer.Write(payload.IsExtendedLeft);
                 writer.Write(payload.IsExtendedRight);
                 writer.Write(payload.HasFallen);
+                WriteBodyPads(writer, payload);
             }
         }
 
@@ -2538,6 +2843,11 @@ namespace PuckReplayMod
                 if (containerVersion >= 7)
                 {
                     payload.HasFallen = reader.ReadBoolean();
+                }
+
+                if (containerVersion >= 8)
+                {
+                    ReadBodyPads(reader, payload);
                 }
 
                 items.Add(payload);
@@ -2648,23 +2958,30 @@ namespace PuckReplayMod
                 writer.Write(payload.BladeAngleInput);
                 writer.Write(payload.TrackInput);
                 writer.Write(payload.LookInput);
+                WriteVector2(writer, payload.MoveInput);
             }
         }
 
-        private static List<PlayerInputPayload> ReadPlayerInputList(BinaryReader reader)
+        private static List<PlayerInputPayload> ReadPlayerInputList(BinaryReader reader, int containerVersion)
         {
             int count = ReadCount(reader);
             List<PlayerInputPayload> items = new List<PlayerInputPayload>(count);
             for (int i = 0; i < count; i++)
             {
-                items.Add(new PlayerInputPayload
+                PlayerInputPayload payload = new PlayerInputPayload
                 {
                     OwnerClientId = reader.ReadUInt64(),
                     LookAngleInput = ReadVector2(reader),
                     BladeAngleInput = reader.ReadSByte(),
                     TrackInput = reader.ReadBoolean(),
                     LookInput = reader.ReadBoolean()
-                });
+                };
+                if (containerVersion >= 8)
+                {
+                    payload.MoveInput = ReadVector2(reader);
+                }
+
+                items.Add(payload);
             }
 
             return items;

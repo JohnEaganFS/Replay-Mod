@@ -580,6 +580,17 @@ namespace PuckReplayMod
         }
     }
 
+    [HarmonyPatch(typeof(PlayerLegPad), "Update")]
+    public static class PlayerLegPadUpdateDuringReplayPatch
+    {
+        [HarmonyPostfix]
+        [HarmonyPriority(int.MinValue)]
+        public static void Postfix(PlayerLegPad __instance)
+        {
+            ReplayGoaliePadCapture.TryOverrideUpdate(__instance);
+        }
+    }
+
     [HarmonyPatch(typeof(Puck), "FixedUpdate")]
     public static class PuckFixedUpdateDuringPausedReplayPatch
     {
@@ -597,6 +608,26 @@ namespace PuckReplayMod
         public static bool Prefix(Puck __instance)
         {
             return !ReplayInputBlocker.IsPausedReplayPuckDuringPlayback(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(Puck), "OnCollisionEnter")]
+    public static class PuckCollisionEnterRecordPatch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Puck __instance, Collision collision)
+        {
+            ReplayContactCapture.NotifyCollision(__instance, collision, true);
+        }
+    }
+
+    [HarmonyPatch(typeof(Puck), "OnCollisionExit")]
+    public static class PuckCollisionExitRecordPatch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Puck __instance, Collision collision)
+        {
+            ReplayContactCapture.NotifyCollision(__instance, collision, false);
         }
     }
 

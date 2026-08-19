@@ -1553,6 +1553,8 @@ namespace PuckReplayMod
             playerInput.TrackInput.ServerValue = input.TrackInput;
             playerInput.LookInput.ClientValue = input.LookInput;
             playerInput.LookInput.ServerValue = input.LookInput;
+            playerInput.MoveInput.ClientValue = input.MoveInput;
+            playerInput.MoveInput.ServerValue = input.MoveInput;
         }
 
         private void ApplyBodyMoves(Dictionary<ulong, ReplayBodyPoseFrame> moves)
@@ -1584,6 +1586,7 @@ namespace PuckReplayMod
                     player.PlayerBody.IsExtendedRight.Value = move.IsExtendedRight;
                 }
                 player.PlayerBody.HasFallen.Value = move.HasFallen;
+                ReplayGoaliePadCapture.Apply(player, move);
             }
         }
 
@@ -1772,6 +1775,7 @@ namespace PuckReplayMod
                     player.PlayerBody.IsExtendedRight.Value = fraction < 0.5f ? currentMove.IsExtendedRight : nextMove.IsExtendedRight;
                 }
                 player.PlayerBody.HasFallen.Value = fraction < 0.5f ? currentMove.HasFallen : nextMove.HasFallen;
+                ReplayGoaliePadCapture.ApplyInterpolated(player, currentMove, nextMove, fraction);
                 applied++;
             }
 
@@ -2001,6 +2005,7 @@ namespace PuckReplayMod
                     {
                         ApplySynchronizedPose(player.PlayerBody.SynchronizedObject, player.PlayerBody.transform, player.PlayerBody.Rigidbody, move.Position, move.Rotation, Vector3.zero, Vector3.zero);
                         player.PlayerBody.HasFallen.Value = move.HasFallen;
+                        ReplayGoaliePadCapture.Apply(player, move);
                     }
                 }
 
